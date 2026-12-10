@@ -1,14 +1,15 @@
 'use client';
 
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, Suspense } from 'react';
 import cytoscape, { Core } from 'cytoscape';
+import { useSearchParams } from 'next/navigation';
 // @ts-ignore
 import dagre from 'cytoscape-dagre';
 import {
-  Upload, Loader2, Network, FileText, Sparkles, Split, Download, Info,
-  ShieldCheck, Layers, X, Image as ImageIcon, FileSpreadsheet,
+  Upload, Loader2, Network, FileText, Sparkles, Download, Info,
+  ShieldCheck, X, Image as ImageIcon, FileSpreadsheet,
   AlertTriangle, Eye, ZoomIn, ZoomOut, Maximize2, GitBranch,
-  Plus, Pencil, Trash2, ArrowLeftRight, CheckCircle2, ClipboardCheck, Merge, BookOpen
+  Plus, Pencil, Trash2, ArrowLeftRight, CheckCircle2, ClipboardCheck, Merge, BookOpen, GraduationCap
 } from 'lucide-react';
 
 if (typeof window !== 'undefined') {
@@ -83,6 +84,7 @@ function CytoscapeGraphViewer({
   highlightedEdges,
   layoutMode,
   isLoading,
+  isStudentView,
   onSelectConcept,
   onSelectEdge,
   onClearSelection,
@@ -95,6 +97,7 @@ function CytoscapeGraphViewer({
   highlightedEdges: CycleEdge[];
   layoutMode: 'dagre' | 'circle' | 'cose';
   isLoading: boolean;
+  isStudentView: boolean;
   onSelectConcept: (c: Concept) => void;
   onSelectEdge: (r: Relationship) => void;
   onClearSelection: () => void;
@@ -289,13 +292,23 @@ function CytoscapeGraphViewer({
 
       <div className="absolute top-3 right-3 z-20 flex flex-col gap-1.5 bg-slate-900/90 border border-slate-700/80 p-1.5 rounded-lg shadow-lg">
         <button
-          onClick={() => cyRef.current?.zoom({ level: Math.min((cyRef.current?.zoom() || 1) * 1.25, 2.5), renderedPosition: { x: cyRef.current!.width() / 2, y: cyRef.current!.height() / 2 } })}
+          onClick={() =>
+            cyRef.current?.zoom({
+              level: Math.min((cyRef.current?.zoom() || 1) * 1.25, 2.5),
+              renderedPosition: { x: cyRef.current!.width() / 2, y: cyRef.current!.height() / 2 },
+            })
+          }
           className="p-1.5 text-slate-300 hover:text-white hover:bg-slate-800 rounded"
         >
           <ZoomIn className="w-4 h-4" />
         </button>
         <button
-          onClick={() => cyRef.current?.zoom({ level: Math.max((cyRef.current?.zoom() || 1) * 0.8, 0.25), renderedPosition: { x: cyRef.current!.width() / 2, y: cyRef.current!.height() / 2 } })}
+          onClick={() =>
+            cyRef.current?.zoom({
+              level: Math.max((cyRef.current?.zoom() || 1) * 0.8, 0.25),
+              renderedPosition: { x: cyRef.current!.width() / 2, y: cyRef.current!.height() / 2 },
+            })
+          }
           className="p-1.5 text-slate-300 hover:text-white hover:bg-slate-800 rounded"
         >
           <ZoomOut className="w-4 h-4" />
@@ -313,7 +326,11 @@ function CytoscapeGraphViewer({
       {concepts.length === 0 && !isLoading && (
         <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none text-slate-500">
           <Network className="w-12 h-12 mb-2 opacity-30" />
-          <p className="text-sm">Upload lecture PDFs or click &ldquo;+ Add Concept&rdquo; to build this course graph</p>
+          <p className="text-sm">
+            {isStudentView
+              ? 'No course knowledge graph has been published for this course yet.'
+              : 'Upload lecture PDFs or click "+ Add Concept" to build this course graph'}
+          </p>
         </div>
       )}
 
@@ -333,10 +350,15 @@ function CytoscapeGraphViewer({
 }
 
 // ----------------------------------------------------------------------
-// Main Dashboard Component
+// Main Dashboard Content (Suspense-Wrapped for useSearchParams)
 // ----------------------------------------------------------------------
-export default function Dashboard() {
+function DashboardContent() {
   const cyRef = useRef<Core | null>(null);
+  const searchParams = useSearchParams();
+  const ltiCourseId = searchParams.get('course_id');
+  const ltiRole = searchParams.get('lti_role') || searchParams.get('role');
+  const ltiUser = searchParams.get('user');
+  const isStudentView = ltiRole === 'student';
 
   // Course Management States
   const [courses, setCourses] = useState<Course[]>([]);
@@ -349,7 +371,7 @@ export default function Dashboard() {
   const [appendMode, setAppendMode] = useState<boolean>(true);
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [analytics, setAnalytics] = useState<Analytics | null>(null);
+  const [, setAnalytics] = useState<Analytics | null>(null);
   const [concepts, setConcepts] = useState<Concept[]>([]);
   const [relationships, setRelationships] = useState<Relationship[]>([]);
   const [layoutMode, setLayoutMode] = useState<'dagre' | 'circle' | 'cose'>('dagre');
@@ -391,10 +413,10 @@ export default function Dashboard() {
 
   const activeCourse = courses.find((c) => c.id === activeCourseId) || null;
 
-  // Load courses on initial mount
+  // Load courses on initial mount (honoring Moodle LTI course_id if present)
   useEffect(() => {
-    fetchCourses();
-  }, []);
+    fetchCourses(ltiCourseId || undefined);
+  }, [ltiCourseId]);
 
   const fetchCourses = async (selectId?: string) => {
     try {
@@ -430,10 +452,11 @@ export default function Dashboard() {
   };
 
   // ------------------------------------------------------------------
-  // Course CRUD Actions
+  // Course CRUD Actions (Lecturer Only)
   // ------------------------------------------------------------------
   const handleSaveCourse = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isStudentView) return;
     try {
       if (courseModalMode === 'create') {
         const res = await fetch(`${API_BASE}/courses`, {
@@ -459,7 +482,7 @@ export default function Dashboard() {
   };
 
   const handleDeleteCourse = async () => {
-    if (!activeCourse) return;
+    if (isStudentView || !activeCourse) return;
     if (!window.confirm(`Permanently delete "${activeCourse.code} - ${activeCourse.title}" and its entire Knowledge Graph?`)) {
       return;
     }
@@ -473,10 +496,10 @@ export default function Dashboard() {
   };
 
   // ------------------------------------------------------------------
-  // Course-Wide PDF Ingestion
+  // Course-Wide PDF Ingestion (Lecturer Only)
   // ------------------------------------------------------------------
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (!e.target.files?.[0] || !activeCourseId) return;
+    if (isStudentView || !e.target.files?.[0] || !activeCourseId) return;
     const pdfFile = e.target.files[0];
     e.target.value = '';
 
@@ -575,7 +598,7 @@ export default function Dashboard() {
   // ------------------------------------------------------------------
   const handleCreateConcept = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!activeCourseId) return;
+    if (isStudentView || !activeCourseId) return;
     const slides = newConceptForm.slides
       .split(',')
       .map((s) => parseInt(s.trim(), 10))
@@ -598,7 +621,7 @@ export default function Dashboard() {
 
   const handleUpdateConcept = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!activeCourseId || !selectedConcept) return;
+    if (isStudentView || !activeCourseId || !selectedConcept) return;
     const slides = editConceptForm.slides
       .split(',')
       .map((s) => parseInt(s.trim(), 10))
@@ -618,7 +641,7 @@ export default function Dashboard() {
   };
 
   const handleDeleteConcept = async (conceptId: string) => {
-    if (!activeCourseId) return;
+    if (isStudentView || !activeCourseId) return;
     if (!window.confirm(`Delete concept "${conceptId}" and all its prerequisite links?`)) return;
     await fetch(`${API_BASE}/courses/${activeCourseId}/concepts/${encodeURIComponent(conceptId)}`, {
       method: 'DELETE',
@@ -628,7 +651,7 @@ export default function Dashboard() {
 
   const handleMergeConcepts = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!activeCourseId || !mergeForm.source_id || !mergeForm.target_id) return;
+    if (isStudentView || !activeCourseId || !mergeForm.source_id || !mergeForm.target_id) return;
     const res = await fetch(`${API_BASE}/courses/${activeCourseId}/concepts/merge`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -648,7 +671,7 @@ export default function Dashboard() {
 
   const handleCreateEdge = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!activeCourseId || !newEdgeForm.source_id || !newEdgeForm.target_id) return;
+    if (isStudentView || !activeCourseId || !newEdgeForm.source_id || !newEdgeForm.target_id) return;
     const res = await fetch(`${API_BASE}/courses/${activeCourseId}/edges`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -669,7 +692,7 @@ export default function Dashboard() {
   };
 
   const handleUpdateEdge = async (reverseDirection: boolean) => {
-    if (!activeCourseId || !selectedEdge) return;
+    if (isStudentView || !activeCourseId || !selectedEdge) return;
     await fetch(`${API_BASE}/courses/${activeCourseId}/edges`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
@@ -684,7 +707,7 @@ export default function Dashboard() {
   };
 
   const handleDeleteEdge = async (sourceId: string, targetId: string) => {
-    if (!activeCourseId) return;
+    if (isStudentView || !activeCourseId) return;
     await fetch(
       `${API_BASE}/courses/${activeCourseId}/edges?source_id=${encodeURIComponent(sourceId)}&target_id=${encodeURIComponent(targetId)}`,
       { method: 'DELETE' }
@@ -695,8 +718,8 @@ export default function Dashboard() {
   // ------------------------------------------------------------------
   // Lecturer Evaluation & Gold-Standard Sign-Off
   // ------------------------------------------------------------------
-const openEvaluationModal = async () => {
-    if (!activeCourseId) return;
+  const openEvaluationModal = async () => {
+    if (isStudentView || !activeCourseId) return;
     const [evalRes, ablRes] = await Promise.all([
       fetch(`${API_BASE}/courses/${activeCourseId}/evaluation`),
       fetch(`${API_BASE}/courses/${activeCourseId}/evaluation/ablation`),
@@ -720,7 +743,7 @@ const openEvaluationModal = async () => {
 
   const handleSaveEvaluation = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!activeCourseId) return;
+    if (isStudentView || !activeCourseId) return;
     const res = await fetch(`${API_BASE}/courses/${activeCourseId}/evaluation`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -754,7 +777,8 @@ const openEvaluationModal = async () => {
     let csv = 'Type,ID,Name_Or_Source,Target,CuratedByLecturer\n';
     concepts.forEach((c) => (csv += `Node,${c.concept_id},"${c.name}",,\n`));
     relationships.forEach(
-      (r) => (csv += `Edge,${r.source_concept_id}->${r.target_concept_id},${r.source_concept_id},${r.target_concept_id},${Boolean(r.curated_by_lecturer)}\n`)
+      (r) =>
+        (csv += `Edge,${r.source_concept_id}->${r.target_concept_id},${r.source_concept_id},${r.target_concept_id},${Boolean(r.curated_by_lecturer)}\n`)
     );
     const a = document.createElement('a');
     a.href = encodeURI('data:text/csv;charset=utf-8,' + csv);
@@ -769,21 +793,38 @@ const openEvaluationModal = async () => {
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
             <h1 className="text-2xl md:text-3xl font-bold text-white flex items-center gap-3">
-              <Network className="text-blue-500 w-8 h-8" /> EduGraph Course Curation Studio
+              {isStudentView ? (
+                <>
+                  <GraduationCap className="text-emerald-400 w-8 h-8" /> EduGraph Interactive Study Roadmap
+                </>
+              ) : (
+                <>
+                  <Network className="text-blue-500 w-8 h-8" /> EduGraph Course Curation Studio
+                </>
+              )}
             </h1>
             <p className="text-slate-400 text-xs md:text-sm mt-1">
-              Multi-Course Knowledge Graph Builder, Lecturer Curation &amp; Gold-Standard Evaluation
+              {isStudentView
+                ? 'Course Prerequisite Knowledge Graph & Lecture Slide Explorer'
+                : 'Multi-Course Knowledge Graph Builder, Lecturer Curation & Gold-Standard Evaluation'}
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <button
-              onClick={openEvaluationModal}
-              disabled={!activeCourseId}
-              className="bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold px-3.5 py-2 rounded-lg flex items-center gap-1.5 shadow"
-            >
-              <ClipboardCheck className="w-4 h-4" /> Lecturer Evaluation &amp; Sign-Off
-            </button>
+            {isStudentView && (
+              <span className="bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 text-xs font-semibold px-3 py-1.5 rounded-lg">
+                Student Study Mode{ltiUser ? ` · ${ltiUser}` : ''}
+              </span>
+            )}
+            {!isStudentView && (
+              <button
+                onClick={openEvaluationModal}
+                disabled={!activeCourseId}
+                className="bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold px-3.5 py-2 rounded-lg flex items-center gap-1.5 shadow"
+              >
+                <ClipboardCheck className="w-4 h-4" /> Lecturer Evaluation &amp; Sign-Off
+              </button>
+            )}
             <button
               onClick={exportCSV}
               disabled={concepts.length === 0}
@@ -809,11 +850,12 @@ const openEvaluationModal = async () => {
             </span>
             <select
               value={activeCourseId}
+              disabled={Boolean(ltiCourseId)}
               onChange={(e) => {
                 setActiveCourseId(e.target.value);
                 loadCourseGraph(e.target.value);
               }}
-              className="bg-slate-950 border border-slate-700 text-slate-100 text-xs md:text-sm rounded-lg px-3 py-2 min-w-[260px] focus:border-blue-500 outline-none"
+              className="bg-slate-950 border border-slate-700 disabled:opacity-85 disabled:cursor-not-allowed text-slate-100 text-xs md:text-sm rounded-lg px-3 py-2 min-w-[260px] focus:border-blue-500 outline-none"
             >
               {courses.map((c) => (
                 <option key={c.id} value={c.id}>
@@ -829,39 +871,41 @@ const openEvaluationModal = async () => {
             )}
           </div>
 
-          <div className="flex items-center gap-2">
-            <button
-              onClick={() => {
-                setCourseForm({ code: '', title: '', description: '' });
-                setCourseModalMode('create');
-              }}
-              className="bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold px-3 py-1.5 rounded-lg flex items-center gap-1"
-            >
-              <Plus className="w-3.5 h-3.5" /> New Course
-            </button>
-            <button
-              onClick={() => {
-                if (!activeCourse) return;
-                setCourseForm({
-                  code: activeCourse.code,
-                  title: activeCourse.title,
-                  description: activeCourse.description || '',
-                });
-                setCourseModalMode('edit');
-              }}
-              disabled={!activeCourse}
-              className="bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs px-3 py-1.5 rounded-lg border border-slate-700 flex items-center gap-1"
-            >
-              <Pencil className="w-3.5 h-3.5 text-amber-400" /> Edit Course
-            </button>
-            <button
-              onClick={handleDeleteCourse}
-              disabled={!activeCourse}
-              className="bg-slate-800 hover:bg-red-950/80 text-red-400 text-xs px-3 py-1.5 rounded-lg border border-slate-700 flex items-center gap-1"
-            >
-              <Trash2 className="w-3.5 h-3.5" /> Delete
-            </button>
-          </div>
+          {!isStudentView && (
+            <div className="flex items-center gap-2">
+              <button
+                onClick={() => {
+                  setCourseForm({ code: '', title: '', description: '' });
+                  setCourseModalMode('create');
+                }}
+                className="bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold px-3 py-1.5 rounded-lg flex items-center gap-1"
+              >
+                <Plus className="w-3.5 h-3.5" /> New Course
+              </button>
+              <button
+                onClick={() => {
+                  if (!activeCourse) return;
+                  setCourseForm({
+                    code: activeCourse.code,
+                    title: activeCourse.title,
+                    description: activeCourse.description || '',
+                  });
+                  setCourseModalMode('edit');
+                }}
+                disabled={!activeCourse}
+                className="bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs px-3 py-1.5 rounded-lg border border-slate-700 flex items-center gap-1"
+              >
+                <Pencil className="w-3.5 h-3.5 text-amber-400" /> Edit Course
+              </button>
+              <button
+                onClick={handleDeleteCourse}
+                disabled={!activeCourse}
+                className="bg-slate-800 hover:bg-red-950/80 text-red-400 text-xs px-3 py-1.5 rounded-lg border border-slate-700 flex items-center gap-1"
+              >
+                <Trash2 className="w-3.5 h-3.5" /> Delete
+              </button>
+            </div>
+          )}
         </div>
       </header>
 
@@ -899,7 +943,10 @@ const openEvaluationModal = async () => {
               onClick={() => {
                 const redEdges = cyRef.current?.edges('.cycle');
                 if (redEdges && redEdges.length > 0) {
-                  cyRef.current?.animate({ fit: { eles: redEdges.connectedNodes().union(redEdges), padding: 90 }, duration: 450 });
+                  cyRef.current?.animate({
+                    fit: { eles: redEdges.connectedNodes().union(redEdges), padding: 90 },
+                    duration: 450,
+                  });
                 }
               }}
               className="flex items-center gap-1.5 text-red-400 font-bold text-sm animate-pulse"
@@ -914,112 +961,154 @@ const openEvaluationModal = async () => {
       <div className="max-w-7xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-6">
         {/* Left Sidebar */}
         <div className="lg:col-span-4 space-y-6">
-          {/* Course-Wide PDF Ingestion */}
-          <div className="bg-slate-900/60 border border-slate-800 rounded-xl p-5 shadow-lg space-y-4">
-            <h2 className="text-sm font-semibold text-white flex items-center gap-2">
-              <FileText className="w-4 h-4 text-blue-400" /> Course-Wide Lecture Ingestion
-            </h2>
+          {/* Course-Wide PDF Ingestion (Lecturer Only) */}
+          {!isStudentView && (
+            <div className="bg-slate-900/60 border border-slate-800 rounded-xl p-5 shadow-lg space-y-4">
+              <h2 className="text-sm font-semibold text-white flex items-center gap-2">
+                <FileText className="w-4 h-4 text-blue-400" /> Course-Wide Lecture Ingestion
+              </h2>
 
-            <label className="border-2 border-dashed border-slate-700 hover:border-blue-500 transition-all rounded-xl p-6 flex flex-col items-center justify-center cursor-pointer bg-slate-950/40 group">
-              <Upload className="w-8 h-8 text-slate-500 group-hover:text-blue-400 mb-2" />
-              <span className="text-xs font-medium text-slate-300">Upload Lecture PDF to Course</span>
-              <input type="file" accept=".pdf" className="hidden" onChange={handleFileUpload} />
-            </label>
+              <label className="border-2 border-dashed border-slate-700 hover:border-blue-500 transition-all rounded-xl p-6 flex flex-col items-center justify-center cursor-pointer bg-slate-950/40 group">
+                <Upload className="w-8 h-8 text-slate-500 group-hover:text-blue-400 mb-2" />
+                <span className="text-xs font-medium text-slate-300">Upload Lecture PDF to Course</span>
+                <input type="file" accept=".pdf" className="hidden" onChange={handleFileUpload} />
+              </label>
 
-            <label className="p-3 bg-slate-950/70 border border-slate-800 rounded-lg flex items-start gap-2.5 cursor-pointer select-none">
-              <input
-                type="checkbox"
-                checked={appendMode}
-                onChange={(e) => setAppendMode(e.target.checked)}
-                className="mt-0.5 rounded border-slate-700 bg-slate-900 text-blue-500"
-              />
-              <div className="text-xs">
-                <span className="font-semibold text-slate-200 block">Merge into Course Graph (append_mode)</span>
-                <span className="text-[11px] text-slate-400">
-                  {appendMode
-                    ? 'Links incoming slides with existing concepts across all lectures in this course.'
-                    : 'Clears this course graph first before extracting the uploaded PDF.'}
-                </span>
-              </div>
-            </label>
+              <label className="p-3 bg-slate-950/70 border border-slate-800 rounded-lg flex items-start gap-2.5 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={appendMode}
+                  onChange={(e) => setAppendMode(e.target.checked)}
+                  className="mt-0.5 rounded border-slate-700 bg-slate-900 text-blue-500"
+                />
+                <div className="text-xs">
+                  <span className="font-semibold text-slate-200 block">Merge into Course Graph (append_mode)</span>
+                  <span className="text-[11px] text-slate-400">
+                    {appendMode
+                      ? 'Links incoming slides with existing concepts across all lectures in this course.'
+                      : 'Clears this course graph first before extracting the uploaded PDF.'}
+                  </span>
+                </div>
+              </label>
 
-            {activeCourse?.lectures && activeCourse.lectures.length > 0 && (
-              <div className="p-3 bg-slate-950 rounded-lg border border-slate-800 text-xs space-y-1">
-                <span className="text-slate-400 font-semibold block">Ingested Lectures ({activeCourse.lectures.length}):</span>
-                <ul className="text-[11px] text-blue-300 font-mono space-y-0.5 max-h-24 overflow-y-auto">
-                  {activeCourse.lectures.map((lec) => (
-                    <li key={lec} className="truncate">• {lec}</li>
-                  ))}
-                </ul>
-              </div>
-            )}
-          </div>
-
-          {/* Lecturer Graph Control Toolbar */}
-          <div className="bg-slate-900/60 border border-slate-800 rounded-xl p-5 shadow-lg space-y-3">
-            <h2 className="text-sm font-semibold text-white flex items-center gap-2">
-              <Sparkles className="w-4 h-4 text-purple-400" /> Lecturer Graph Controls
-            </h2>
-            <div className="grid grid-cols-1 gap-2">
-              <button
-                onClick={() => setShowAddConceptModal(true)}
-                className="w-full bg-slate-800 hover:bg-slate-700 text-slate-100 text-xs font-medium py-2.5 px-3 rounded-lg border border-slate-700 flex items-center justify-center gap-2"
-              >
-                <Plus className="w-4 h-4 text-blue-400" /> Add Missing Concept Node
-              </button>
-              <button
-                onClick={() => {
-                  setNewEdgeForm({
-                    source_id: concepts[0]?.concept_id || '',
-                    target_id: concepts[1]?.concept_id || '',
-                    reasoning: '',
-                  });
-                  setShowAddEdgeModal(true);
-                }}
-                disabled={concepts.length < 2}
-                className="w-full bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-slate-100 text-xs font-medium py-2.5 px-3 rounded-lg border border-slate-700 flex items-center justify-center gap-2"
-              >
-                <Plus className="w-4 h-4 text-emerald-400" /> Add Prerequisite Link
-              </button>
-              <button
-                onClick={() => {
-                  setMergeForm({
-                    source_id: concepts[0]?.concept_id || '',
-                    target_id: concepts[1]?.concept_id || '',
-                  });
-                  setShowMergeModal(true);
-                }}
-                disabled={concepts.length < 2}
-                className="w-full bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-slate-100 text-xs font-medium py-2.5 px-3 rounded-lg border border-slate-700 flex items-center justify-center gap-2"
-              >
-                <Merge className="w-4 h-4 text-purple-400" /> Merge Duplicate Concepts
-              </button>
+              {activeCourse?.lectures && activeCourse.lectures.length > 0 && (
+                <div className="p-3 bg-slate-950 rounded-lg border border-slate-800 text-xs space-y-1">
+                  <span className="text-slate-400 font-semibold block">
+                    Ingested Lectures ({activeCourse.lectures.length}):
+                  </span>
+                  <ul className="text-[11px] text-blue-300 font-mono space-y-0.5 max-h-24 overflow-y-auto">
+                    {activeCourse.lectures.map((lec) => (
+                      <li key={lec} className="truncate">
+                        • {lec}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
             </div>
-          </div>
+          )}
+
+          {/* Lecturer Graph Control Toolbar (Lecturer Only) */}
+          {!isStudentView && (
+            <div className="bg-slate-900/60 border border-slate-800 rounded-xl p-5 shadow-lg space-y-3">
+              <h2 className="text-sm font-semibold text-white flex items-center gap-2">
+                <Sparkles className="w-4 h-4 text-purple-400" /> Lecturer Graph Controls
+              </h2>
+              <div className="grid grid-cols-1 gap-2">
+                <button
+                  onClick={() => setShowAddConceptModal(true)}
+                  className="w-full bg-slate-800 hover:bg-slate-700 text-slate-100 text-xs font-medium py-2.5 px-3 rounded-lg border border-slate-700 flex items-center justify-center gap-2"
+                >
+                  <Plus className="w-4 h-4 text-blue-400" /> Add Missing Concept Node
+                </button>
+                <button
+                  onClick={() => {
+                    setNewEdgeForm({
+                      source_id: concepts[0]?.concept_id || '',
+                      target_id: concepts[1]?.concept_id || '',
+                      reasoning: '',
+                    });
+                    setShowAddEdgeModal(true);
+                  }}
+                  disabled={concepts.length < 2}
+                  className="w-full bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-slate-100 text-xs font-medium py-2.5 px-3 rounded-lg border border-slate-700 flex items-center justify-center gap-2"
+                >
+                  <Plus className="w-4 h-4 text-emerald-400" /> Add Prerequisite Link
+                </button>
+                <button
+                  onClick={() => {
+                    setMergeForm({
+                      source_id: concepts[0]?.concept_id || '',
+                      target_id: concepts[1]?.concept_id || '',
+                    });
+                    setShowMergeModal(true);
+                  }}
+                  disabled={concepts.length < 2}
+                  className="w-full bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-slate-100 text-xs font-medium py-2.5 px-3 rounded-lg border border-slate-700 flex items-center justify-center gap-2"
+                >
+                  <Merge className="w-4 h-4 text-purple-400" /> Merge Duplicate Concepts
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Student Course Reference & Study Guide Card (Student Only) */}
+          {isStudentView && (
+            <div className="bg-slate-900/60 border border-slate-800 rounded-xl p-5 shadow-lg space-y-3">
+              <h2 className="text-sm font-semibold text-white flex items-center gap-2">
+                <BookOpen className="w-4 h-4 text-emerald-400" /> How to Use Your Study Graph
+              </h2>
+              <p className="text-xs text-slate-400 leading-relaxed">
+                Select any concept node in the graph to trace its required prerequisite sequence in study order and
+                inspect the exact lecture slides where each topic is introduced.
+              </p>
+              {activeCourse?.lectures && activeCourse.lectures.length > 0 && (
+                <div className="p-3 bg-slate-950 rounded-lg border border-slate-800 text-xs space-y-1">
+                  <span className="text-slate-400 font-semibold block">
+                    Course Lecture Decks ({activeCourse.lectures.length}):
+                  </span>
+                  <ul className="text-[11px] text-blue-300 font-mono space-y-0.5 max-h-28 overflow-y-auto">
+                    {activeCourse.lectures.map((lec) => (
+                      <li key={lec} className="truncate">
+                        • {lec}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Learning Path Preview */}
-          {learningPath.length > 1 && (
+          {(learningPath.length > 1 || (isStudentView && learningPath.length === 1)) && (
             <div className="bg-slate-900/60 border border-emerald-800/50 rounded-xl p-5 shadow-lg">
               <h2 className="text-sm font-semibold text-emerald-300 mb-2 flex items-center gap-2">
                 <GitBranch className="w-4 h-4 text-emerald-400" /> Student Prerequisite Sequence
               </h2>
-              <ol className="space-y-1.5 text-xs">
-                {learningPath.map((step, i) => (
-                  <li
-                    key={step.concept_id}
-                    className={`flex items-center gap-2 p-2 rounded border ${
-                      step.concept_id === selectedConcept?.concept_id
-                        ? 'bg-purple-950/50 border-purple-700/60 text-purple-200 font-semibold'
-                        : 'bg-slate-950 border-slate-800 text-slate-300'
-                    }`}
-                  >
-                    <span className="w-5 h-5 rounded-full bg-emerald-950 text-emerald-400 border border-emerald-800 flex items-center justify-center text-[10px] font-mono">
-                      {i + 1}
-                    </span>
-                    <span className="truncate">{step.name}</span>
-                  </li>
-                ))}
-              </ol>
+              {learningPath.length === 1 ? (
+                <p className="text-xs text-slate-400">
+                  <strong>{learningPath[0].name}</strong> is a foundational concept with no upstream prerequisites.
+                </p>
+              ) : (
+                <ol className="space-y-1.5 text-xs">
+                  {learningPath.map((step, i) => (
+                    <li
+                      key={step.concept_id}
+                      onClick={() => handleSelectConcept(step)}
+                      className={`flex items-center gap-2 p-2 rounded border cursor-pointer transition-colors ${
+                        step.concept_id === selectedConcept?.concept_id
+                          ? 'bg-purple-950/50 border-purple-700/60 text-purple-200 font-semibold'
+                          : 'bg-slate-950 hover:bg-slate-900 border-slate-800 text-slate-300'
+                      }`}
+                    >
+                      <span className="w-5 h-5 rounded-full bg-emerald-950 text-emerald-400 border border-emerald-800 flex items-center justify-center text-[10px] font-mono shrink-0">
+                        {i + 1}
+                      </span>
+                      <span className="truncate">{step.name}</span>
+                    </li>
+                  ))}
+                </ol>
+              )}
             </div>
           )}
         </div>
@@ -1028,7 +1117,15 @@ const openEvaluationModal = async () => {
         <div className="lg:col-span-8 space-y-6">
           <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-900/60 border border-slate-800 p-3.5 rounded-xl">
             <div className="flex items-center gap-2 text-xs text-slate-300">
-              <span>Click any <strong>Node</strong> or <strong>Edge</strong> on the graph to edit, reverse, or delete.</span>
+              {isStudentView ? (
+                <span>
+                  Click any <strong>Concept Node</strong> to trace its prerequisite sequence and inspect lecture slides.
+                </span>
+              ) : (
+                <span>
+                  Click any <strong>Node</strong> or <strong>Edge</strong> on the graph to edit, reverse, or delete.
+                </span>
+              )}
               {highlightedNodeIds.size > 0 && (
                 <button
                   onClick={clearSelection}
@@ -1063,158 +1160,212 @@ const openEvaluationModal = async () => {
             highlightedEdges={highlightedEdges}
             layoutMode={layoutMode}
             isLoading={isLoading}
+            isStudentView={isStudentView}
             onSelectConcept={handleSelectConcept}
             onSelectEdge={handleSelectEdge}
             onClearSelection={clearSelection}
             cyRef={cyRef}
           />
 
-          {/* Selected Node Editor Drawer */}
-          {selectedConcept && (
-            <form
-              onSubmit={handleUpdateConcept}
-              className="bg-slate-900/95 border border-purple-500/50 rounded-xl p-6 shadow-2xl space-y-4"
-            >
-              <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-                <div>
-                  <h3 className="text-base font-bold text-purple-300 flex items-center gap-2">
-                    <Info className="w-4 h-4" /> Edit Concept Node ({selectedConcept.concept_id})
-                  </h3>
-                  {selectedConcept.source_files && selectedConcept.source_files.length > 0 && (
-                    <span className="text-[11px] text-slate-400">
-                      Lectures: {selectedConcept.source_files.join(', ')}
-                    </span>
-                  )}
-                </div>
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => handleDeleteConcept(selectedConcept.concept_id)}
-                    className="bg-red-950 hover:bg-red-900 text-red-300 text-xs px-3 py-1.5 rounded-lg border border-red-800 flex items-center gap-1"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" /> Delete Node
-                  </button>
+          {/* Selected Concept Inspector (Read-Only in Student Mode, Editable in Lecturer Mode) */}
+          {selectedConcept &&
+            (isStudentView ? (
+              <div className="bg-slate-900/95 border border-emerald-500/40 rounded-xl p-6 shadow-2xl space-y-4">
+                <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+                  <div>
+                    <h3 className="text-base font-bold text-emerald-300 flex items-center gap-2">
+                      <Info className="w-4 h-4" /> {selectedConcept.name}
+                    </h3>
+                    {selectedConcept.source_files && selectedConcept.source_files.length > 0 && (
+                      <span className="text-[11px] text-slate-400">
+                        Lectures: {selectedConcept.source_files.join(', ')}
+                      </span>
+                    )}
+                  </div>
                   <button type="button" onClick={clearSelection} className="text-slate-400 hover:text-white p-1">
                     <X className="w-5 h-5" />
                   </button>
                 </div>
-              </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
-                <div>
-                  <label className="block text-slate-400 mb-1">Concept Title</label>
-                  <input
-                    type="text"
-                    required
-                    value={editConceptForm.name}
-                    onChange={(e) => setEditConceptForm({ ...editConceptForm, name: e.target.value })}
-                    className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-slate-100"
-                  />
-                </div>
-                <div>
-                  <label className="block text-slate-400 mb-1">Source Slide Numbers (comma-separated)</label>
-                  <input
-                    type="text"
-                    value={editConceptForm.slides}
-                    onChange={(e) => setEditConceptForm({ ...editConceptForm, slides: e.target.value })}
-                    className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-slate-100"
-                  />
-                </div>
-              </div>
+                <p className="text-xs text-slate-200 leading-relaxed bg-slate-950/70 border border-slate-800 rounded-lg p-3.5">
+                  {selectedConcept.description || 'Core concept extracted from course lecture materials.'}
+                </p>
 
-              <div className="text-xs">
-                <label className="block text-slate-400 mb-1">Academic Definition / Description</label>
-                <textarea
-                  rows={2}
-                  value={editConceptForm.description}
-                  onChange={(e) => setEditConceptForm({ ...editConceptForm, description: e.target.value })}
-                  className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-slate-100"
-                />
+                {selectedConcept.source_files?.[0] && selectedConcept.source_files[0].endsWith('.pdf') && (
+                  <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400 pt-1">
+                    <span>Inspect Source Slide:</span>
+                    {(selectedConcept.source_slides || [1]).map((num) => (
+                      <button
+                        type="button"
+                        key={num}
+                        onClick={() => setSlidePreview({ filename: selectedConcept.source_files![0], page: num })}
+                        className="bg-blue-950 hover:bg-blue-900 text-blue-300 border border-blue-800 px-2.5 py-1 rounded flex items-center gap-1"
+                      >
+                        <Eye className="w-3 h-3" /> Slide #{num}
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
-
-              {/* Slide Preview Buttons */}
-              {selectedConcept.source_files?.[0] && selectedConcept.source_files[0].endsWith('.pdf') && (
-                <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400 pt-1">
-                  <span>Inspect Source Slide:</span>
-                  {(selectedConcept.source_slides || [1]).map((num) => (
+            ) : (
+              <form
+                onSubmit={handleUpdateConcept}
+                className="bg-slate-900/95 border border-purple-500/50 rounded-xl p-6 shadow-2xl space-y-4"
+              >
+                <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+                  <div>
+                    <h3 className="text-base font-bold text-purple-300 flex items-center gap-2">
+                      <Info className="w-4 h-4" /> Edit Concept Node ({selectedConcept.concept_id})
+                    </h3>
+                    {selectedConcept.source_files && selectedConcept.source_files.length > 0 && (
+                      <span className="text-[11px] text-slate-400">
+                        Lectures: {selectedConcept.source_files.join(', ')}
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2">
                     <button
                       type="button"
-                      key={num}
-                      onClick={() => setSlidePreview({ filename: selectedConcept.source_files![0], page: num })}
-                      className="bg-blue-950 hover:bg-blue-900 text-blue-300 border border-blue-800 px-2.5 py-1 rounded flex items-center gap-1"
+                      onClick={() => handleDeleteConcept(selectedConcept.concept_id)}
+                      className="bg-red-950 hover:bg-red-900 text-red-300 text-xs px-3 py-1.5 rounded-lg border border-red-800 flex items-center gap-1"
                     >
-                      <Eye className="w-3 h-3" /> Slide #{num}
+                      <Trash2 className="w-3.5 h-3.5" /> Delete Node
                     </button>
-                  ))}
+                    <button type="button" onClick={clearSelection} className="text-slate-400 hover:text-white p-1">
+                      <X className="w-5 h-5" />
+                    </button>
+                  </div>
                 </div>
-              )}
 
-              <div className="flex justify-end">
-                <button
-                  type="submit"
-                  className="bg-purple-600 hover:bg-purple-500 text-white text-xs font-semibold px-4 py-2 rounded-lg"
-                >
-                  Save Concept Changes
-                </button>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+                  <div>
+                    <label className="block text-slate-400 mb-1">Concept Title</label>
+                    <input
+                      type="text"
+                      required
+                      value={editConceptForm.name}
+                      onChange={(e) => setEditConceptForm({ ...editConceptForm, name: e.target.value })}
+                      className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-slate-100"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-slate-400 mb-1">Source Slide Numbers (comma-separated)</label>
+                    <input
+                      type="text"
+                      value={editConceptForm.slides}
+                      onChange={(e) => setEditConceptForm({ ...editConceptForm, slides: e.target.value })}
+                      className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-slate-100"
+                    />
+                  </div>
+                </div>
+
+                <div className="text-xs">
+                  <label className="block text-slate-400 mb-1">Academic Definition / Description</label>
+                  <textarea
+                    rows={2}
+                    value={editConceptForm.description}
+                    onChange={(e) => setEditConceptForm({ ...editConceptForm, description: e.target.value })}
+                    className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-slate-100"
+                  />
+                </div>
+
+                {selectedConcept.source_files?.[0] && selectedConcept.source_files[0].endsWith('.pdf') && (
+                  <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400 pt-1">
+                    <span>Inspect Source Slide:</span>
+                    {(selectedConcept.source_slides || [1]).map((num) => (
+                      <button
+                        type="button"
+                        key={num}
+                        onClick={() => setSlidePreview({ filename: selectedConcept.source_files![0], page: num })}
+                        className="bg-blue-950 hover:bg-blue-900 text-blue-300 border border-blue-800 px-2.5 py-1 rounded flex items-center gap-1"
+                      >
+                        <Eye className="w-3 h-3" /> Slide #{num}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                <div className="flex justify-end">
+                  <button
+                    type="submit"
+                    className="bg-purple-600 hover:bg-purple-500 text-white text-xs font-semibold px-4 py-2 rounded-lg"
+                  >
+                    Save Concept Changes
+                  </button>
+                </div>
+              </form>
+            ))}
+
+          {/* Selected Edge Inspector (Read-Only Reasoning in Student Mode, Editable in Lecturer Mode) */}
+          {selectedEdge &&
+            (isStudentView ? (
+              <div className="bg-slate-900/95 border border-blue-500/40 rounded-xl p-6 shadow-2xl space-y-3">
+                <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+                  <h3 className="text-sm font-bold text-blue-300 font-mono">
+                    Prerequisite Dependency: {selectedEdge.source_concept_id} → {selectedEdge.target_concept_id}
+                  </h3>
+                  <button onClick={clearSelection} className="text-slate-400 hover:text-white p-1">
+                    <X className="w-5 h-5" />
+                  </button>
+                </div>
+                <p className="text-xs text-slate-200 bg-slate-950/70 border border-slate-800 rounded-lg p-3.5 leading-relaxed">
+                  {selectedEdge.reasoning || 'Prerequisite relationship extracted from course lectures.'}
+                </p>
               </div>
-            </form>
-          )}
+            ) : (
+              <div className="bg-slate-900/95 border border-blue-500/50 rounded-xl p-6 shadow-2xl space-y-4">
+                <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+                  <h3 className="text-base font-bold text-blue-300 font-mono">
+                    Prerequisite Edge: {selectedEdge.source_concept_id} → {selectedEdge.target_concept_id}
+                  </h3>
+                  <button onClick={clearSelection} className="text-slate-400 hover:text-white p-1">
+                    <X className="w-5 h-5" />
+                  </button>
+                </div>
 
-          {/* Selected Edge Editor Drawer */}
-          {selectedEdge && (
-            <div className="bg-slate-900/95 border border-blue-500/50 rounded-xl p-6 shadow-2xl space-y-4">
-              <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-                <h3 className="text-base font-bold text-blue-300 font-mono">
-                  Prerequisite Edge: {selectedEdge.source_concept_id} → {selectedEdge.target_concept_id}
-                </h3>
-                <button onClick={clearSelection} className="text-slate-400 hover:text-white p-1">
-                  <X className="w-5 h-5" />
-                </button>
-              </div>
+                <div className="text-xs">
+                  <label className="block text-slate-400 mb-1">Pedagogical Reasoning</label>
+                  <textarea
+                    rows={2}
+                    value={editEdgeReasoning}
+                    onChange={(e) => setEditEdgeReasoning(e.target.value)}
+                    className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-slate-100"
+                  />
+                </div>
 
-              <div className="text-xs">
-                <label className="block text-slate-400 mb-1">Pedagogical Reasoning</label>
-                <textarea
-                  rows={2}
-                  value={editEdgeReasoning}
-                  onChange={(e) => setEditEdgeReasoning(e.target.value)}
-                  className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-slate-100"
-                />
-              </div>
-
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <button
-                  type="button"
-                  onClick={() => handleDeleteEdge(selectedEdge.source_concept_id, selectedEdge.target_concept_id)}
-                  className="bg-red-950 hover:bg-red-900 text-red-300 text-xs px-3 py-2 rounded-lg border border-red-800 flex items-center gap-1.5"
-                >
-                  <Trash2 className="w-3.5 h-3.5" /> Delete Edge
-                </button>
-
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <button
                     type="button"
-                    onClick={() => handleUpdateEdge(true)}
-                    className="bg-amber-950 hover:bg-amber-900 text-amber-200 text-xs px-3 py-2 rounded-lg border border-amber-700 flex items-center gap-1.5"
+                    onClick={() => handleDeleteEdge(selectedEdge.source_concept_id, selectedEdge.target_concept_id)}
+                    className="bg-red-950 hover:bg-red-900 text-red-300 text-xs px-3 py-2 rounded-lg border border-red-800 flex items-center gap-1.5"
                   >
-                    <ArrowLeftRight className="w-3.5 h-3.5" /> Reverse Direction
+                    <Trash2 className="w-3.5 h-3.5" /> Delete Edge
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => handleUpdateEdge(false)}
-                    className="bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold px-4 py-2 rounded-lg"
-                  >
-                    Save Edge
-                  </button>
+
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => handleUpdateEdge(true)}
+                      className="bg-amber-950 hover:bg-amber-900 text-amber-200 text-xs px-3 py-2 rounded-lg border border-amber-700 flex items-center gap-1.5"
+                    >
+                      <ArrowLeftRight className="w-3.5 h-3.5" /> Reverse Direction
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleUpdateEdge(false)}
+                      className="bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold px-4 py-2 rounded-lg"
+                    >
+                      Save Edge
+                    </button>
+                  </div>
                 </div>
               </div>
-            </div>
-          )}
+            ))}
         </div>
       </div>
 
-      {/* Create / Edit Course Modal */}
-      {courseModalMode && (
+      {/* Create / Edit Course Modal (Lecturer Only) */}
+      {!isStudentView && courseModalMode && (
         <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
           <form onSubmit={handleSaveCourse} className="bg-slate-900 border border-slate-700 rounded-2xl max-w-md w-full p-6 space-y-4">
             <h3 className="text-lg font-bold text-white">
@@ -1265,8 +1416,8 @@ const openEvaluationModal = async () => {
         </div>
       )}
 
-      {/* Add Concept Modal */}
-      {showAddConceptModal && (
+      {/* Add Concept Modal (Lecturer Only) */}
+      {!isStudentView && showAddConceptModal && (
         <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
           <form onSubmit={handleCreateConcept} className="bg-slate-900 border border-slate-700 rounded-2xl max-w-md w-full p-6 space-y-4">
             <h3 className="text-lg font-bold text-white">Add Missing Concept Node</h3>
@@ -1312,8 +1463,8 @@ const openEvaluationModal = async () => {
         </div>
       )}
 
-      {/* Add Edge Modal */}
-      {showAddEdgeModal && (
+      {/* Add Edge Modal (Lecturer Only) */}
+      {!isStudentView && showAddEdgeModal && (
         <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
           <form onSubmit={handleCreateEdge} className="bg-slate-900 border border-slate-700 rounded-2xl max-w-md w-full p-6 space-y-4">
             <h3 className="text-lg font-bold text-white">Add Prerequisite Edge</h3>
@@ -1326,7 +1477,9 @@ const openEvaluationModal = async () => {
                   className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-slate-100"
                 >
                   {concepts.map((c) => (
-                    <option key={c.concept_id} value={c.concept_id}>{c.name}</option>
+                    <option key={c.concept_id} value={c.concept_id}>
+                      {c.name}
+                    </option>
                   ))}
                 </select>
               </div>
@@ -1338,7 +1491,9 @@ const openEvaluationModal = async () => {
                   className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-slate-100"
                 >
                   {concepts.map((c) => (
-                    <option key={c.concept_id} value={c.concept_id}>{c.name}</option>
+                    <option key={c.concept_id} value={c.concept_id}>
+                      {c.name}
+                    </option>
                   ))}
                 </select>
               </div>
@@ -1364,8 +1519,8 @@ const openEvaluationModal = async () => {
         </div>
       )}
 
-      {/* Merge Duplicate Concepts Modal */}
-      {showMergeModal && (
+      {/* Merge Duplicate Concepts Modal (Lecturer Only) */}
+      {!isStudentView && showMergeModal && (
         <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
           <form onSubmit={handleMergeConcepts} className="bg-slate-900 border border-slate-700 rounded-2xl max-w-md w-full p-6 space-y-4">
             <h3 className="text-lg font-bold text-white">Merge Duplicate Concepts</h3>
@@ -1378,7 +1533,9 @@ const openEvaluationModal = async () => {
                   className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-slate-100"
                 >
                   {concepts.map((c) => (
-                    <option key={c.concept_id} value={c.concept_id}>{c.name} ({c.concept_id})</option>
+                    <option key={c.concept_id} value={c.concept_id}>
+                      {c.name} ({c.concept_id})
+                    </option>
                   ))}
                 </select>
               </div>
@@ -1390,7 +1547,9 @@ const openEvaluationModal = async () => {
                   className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-slate-100"
                 >
                   {concepts.map((c) => (
-                    <option key={c.concept_id} value={c.concept_id}>{c.name} ({c.concept_id})</option>
+                    <option key={c.concept_id} value={c.concept_id}>
+                      {c.name} ({c.concept_id})
+                    </option>
                   ))}
                 </select>
               </div>
@@ -1407,8 +1566,8 @@ const openEvaluationModal = async () => {
         </div>
       )}
 
-      {/* Lecturer Evaluation & Gold-Standard Verification Modal */}
-      {showEvalModal && evalReport && (
+      {/* Lecturer Evaluation & Gold-Standard Verification Modal (Lecturer Only) */}
+      {!isStudentView && showEvalModal && evalReport && (
         <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-slate-900 border border-slate-700 rounded-2xl max-w-2xl w-full p-6 space-y-5 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between border-b border-slate-800 pb-3">
@@ -1448,59 +1607,95 @@ const openEvaluationModal = async () => {
               </div>
             </div>
 
-
             {ablationData && (
-  <div className="bg-slate-950 border border-slate-800 rounded-xl p-4 text-xs space-y-2">
-    <div className="flex items-center justify-between">
-      <span className="font-semibold text-slate-200">
-        Quantitative Ablation vs. Lecturer Gold Standard
-      </span>
-      <a
-        href={`${API_BASE}/evaluation/cross-course-csv`}
-        download="cross_course_ablation_benchmark.csv"
-        className="text-blue-400 hover:text-blue-300 underline flex items-center gap-1"
-      >
-        <Download className="w-3.5 h-3.5" /> Export All Courses CSV
-      </a>
-    </div>
-    <table className="w-full text-left border-collapse">
-      <thead>
-        <tr className="border-b border-slate-800 text-slate-400">
-          <th className="py-1.5">Pipeline Stage</th>
-          <th className="py-1.5">Concept P / R / F1</th>
-          <th className="py-1.5">Edge P / R / F1</th>
-          <th className="py-1.5">Edit Dist. (GED)</th>
-        </tr>
-      </thead>
-      <tbody className="divide-y divide-slate-800/70 font-mono text-[11px]">
-        <tr>
-          <td className="py-2 font-sans text-slate-300">Stage 1: Raw LLM Output</td>
-          <td className="py-2 text-amber-300">
-            {ablationData.stage1_raw_vs_gold.concepts.precision}% / {ablationData.stage1_raw_vs_gold.concepts.recall}% /{' '}
-            <strong>{ablationData.stage1_raw_vs_gold.concepts.f1}%</strong>
-          </td>
-          <td className="py-2 text-amber-300">
-            {ablationData.stage1_raw_vs_gold.edges.precision}% / {ablationData.stage1_raw_vs_gold.edges.recall}% /{' '}
-            <strong>{ablationData.stage1_raw_vs_gold.edges.f1}%</strong>
-          </td>
-          <td className="py-2 text-red-400">{ablationData.stage1_raw_vs_gold.graph_edit_distance}</td>
-        </tr>
-        <tr>
-          <td className="py-2 font-sans text-slate-200">Stage 2: Auto-Normalized DAG</td>
-          <td className="py-2 text-emerald-300">
-            {ablationData.stage2_normalized_vs_gold.concepts.precision}% / {ablationData.stage2_normalized_vs_gold.concepts.recall}% /{' '}
-            <strong>{ablationData.stage2_normalized_vs_gold.concepts.f1}%</strong>
-          </td>
-          <td className="py-2 text-emerald-300">
-            {ablationData.stage2_normalized_vs_gold.edges.precision}% / {ablationData.stage2_normalized_vs_gold.edges.recall}% /{' '}
-            <strong>{ablationData.stage2_normalized_vs_gold.edges.f1}%</strong>
-          </td>
-          <td className="py-2 text-blue-300">{ablationData.stage2_normalized_vs_gold.graph_edit_distance}</td>
-        </tr>
-      </tbody>
-    </table>
-  </div>
-)}
+              <div className="bg-slate-950 border border-slate-800 rounded-xl p-4 text-xs space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className="font-semibold text-slate-200">
+                      3-Stage Quantitative Ablation (Raw → Auto → Lecturer Polish)
+                    </span>
+                    <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 font-mono text-[10px]">
+                      {ablationData.counts.curation_effort_saved_pct}% Manual Effort Saved (GED{' '}
+                      {ablationData.stage1_raw_vs_gold.graph_edit_distance} →{' '}
+                      {ablationData.stage2_normalized_vs_gold.graph_edit_distance})
+                    </span>
+                  </div>
+                  <a
+                    href={`${API_BASE}/evaluation/cross-course-csv`}
+                    download="cross_course_ablation_benchmark.csv"
+                    className="text-blue-400 hover:text-blue-300 underline flex items-center gap-1"
+                  >
+                    <Download className="w-3.5 h-3.5" /> Export All Courses CSV
+                  </a>
+                </div>
+
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="border-b border-slate-800 text-slate-400">
+                      <th className="py-1.5">Pipeline Stage</th>
+                      <th className="py-1.5">Nodes / Edges</th>
+                      <th className="py-1.5">Concept P / R / F1</th>
+                      <th className="py-1.5">Edge P / R / F1</th>
+                      <th className="py-1.5">Edit Dist. (GED)</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-800/70 font-mono text-[11px]">
+                    <tr>
+                      <td className="py-2 font-sans text-slate-300">Stage 1: Raw LLM Output</td>
+                      <td className="py-2 text-slate-400">
+                        {ablationData.counts.raw_nodes} / {ablationData.counts.raw_edges}
+                      </td>
+                      <td className="py-2 text-amber-300">
+                        {ablationData.stage1_raw_vs_gold.concepts.precision}% /{' '}
+                        {ablationData.stage1_raw_vs_gold.concepts.recall}% /{' '}
+                        <strong>{ablationData.stage1_raw_vs_gold.concepts.f1}%</strong>
+                      </td>
+                      <td className="py-2 text-amber-300">
+                        {ablationData.stage1_raw_vs_gold.edges.precision}% /{' '}
+                        {ablationData.stage1_raw_vs_gold.edges.recall}% /{' '}
+                        <strong>{ablationData.stage1_raw_vs_gold.edges.f1}%</strong>
+                      </td>
+                      <td className="py-2 text-red-400">{ablationData.stage1_raw_vs_gold.graph_edit_distance}</td>
+                    </tr>
+                    <tr>
+                      <td className="py-2 font-sans text-slate-200">Stage 2: Auto-Normalized DAG</td>
+                      <td className="py-2 text-slate-300">
+                        {ablationData.counts.auto_nodes} / {ablationData.counts.auto_edges}
+                      </td>
+                      <td className="py-2 text-blue-300">
+                        {ablationData.stage2_normalized_vs_gold.concepts.precision}% /{' '}
+                        {ablationData.stage2_normalized_vs_gold.concepts.recall}% /{' '}
+                        <strong>{ablationData.stage2_normalized_vs_gold.concepts.f1}%</strong>
+                      </td>
+                      <td className="py-2 text-blue-300">
+                        {ablationData.stage2_normalized_vs_gold.edges.precision}% /{' '}
+                        {ablationData.stage2_normalized_vs_gold.edges.recall}% /{' '}
+                        <strong>{ablationData.stage2_normalized_vs_gold.edges.f1}%</strong>
+                      </td>
+                      <td className="py-2 text-blue-300">{ablationData.stage2_normalized_vs_gold.graph_edit_distance}</td>
+                    </tr>
+                    <tr className="bg-emerald-950/25">
+                      <td className="py-2 font-sans font-semibold text-emerald-300 flex items-center gap-1.5">
+                        Stage 3: Lecturer-Polished
+                        <span className="px-1.5 py-0.5 text-[9px] uppercase tracking-wider rounded bg-emerald-500/20 border border-emerald-500/40 text-emerald-300">
+                          {ablationData.is_verified_gold_standard ? 'Verified Gold' : 'Curated Target'}
+                        </span>
+                      </td>
+                      <td className="py-2 text-emerald-200 font-semibold">
+                        {ablationData.counts.gold_nodes} / {ablationData.counts.gold_edges}
+                      </td>
+                      <td className="py-2 text-emerald-400">
+                        100% / 100% / <strong>100%</strong>
+                      </td>
+                      <td className="py-2 text-emerald-400">
+                        100% / 100% / <strong>100%</strong>
+                      </td>
+                      <td className="py-2 text-emerald-400 font-bold">0</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            )}
 
             {/* Lecturer Rubric Form */}
             <form onSubmit={handleSaveEvaluation} className="space-y-4 text-xs">
@@ -1572,7 +1767,7 @@ const openEvaluationModal = async () => {
         </div>
       )}
 
-      {/* Slide Image Viewer Modal */}
+      {/* Slide Image Viewer Modal (Available to Both Lecturers & Students) */}
       {slidePreview && (
         <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
           <div className="bg-slate-900 border border-slate-700 rounded-2xl max-w-4xl w-full p-6 space-y-4">
@@ -1595,5 +1790,13 @@ const openEvaluationModal = async () => {
         </div>
       )}
     </main>
+  );
+}
+
+export default function Dashboard() {
+  return (
+    <Suspense fallback={<div className="min-h-screen bg-slate-950 text-slate-300 p-8">Loading EduGraph...</div>}>
+      <DashboardContent />
+    </Suspense>
   );
 }

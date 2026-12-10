@@ -14,6 +14,52 @@ services:
       interval: 5s
       timeout: 5s
       retries: 10
+  
+
+  moodle_db:
+    image: mariadb:11.4
+    container_name: kg_moodle_db
+    command: --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci
+    environment:
+      MARIADB_ROOT_PASSWORD: rootpassword
+      MARIADB_DATABASE: moodle
+      MARIADB_USER: moodleuser
+      MARIADB_PASSWORD: moodlepassword
+    volumes:
+      - moodle_db_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+  
+
+  moodle:
+    image: moodlehq/moodle-php-apache:8.3
+    container_name: kg_moodle
+    ports:
+      - "8080:80"
+    depends_on:
+      moodle_db:
+        condition: service_healthy
+    volumes:
+      - moodle_html:/var/www/html
+      - moodle_data:/var/www/moodledata
+    command: |
+      bash -c "
+      if [ ! -f /var/www/html/config.php ]; then
+        find /var/www/html -mindepth 1 -delete &&
+        git clone --depth 1 --branch MOODLE_405_STABLE https://github.com/moodle/moodle.git /var/www/html &&
+        mkdir -p /var/www/moodledata &&
+        php /var/www/html/admin/cli/install.php --non-interactive --agree-license --wwwroot=http://localhost:8080 --dataroot=/var/www/moodledata --dbtype=mariadb --dbhost=moodle_db --dbname=moodle --dbuser=moodleuser --dbpass=moodlepassword --fullname='ELTE Educational KG LMS' --shortname='ELTE-LMS' --adminuser=admin --adminpass='AdminPassword123!' --adminemail=admin@example.com &&
+        chown -R www-data:www-data /var/www/html /var/www/moodledata;
+      fi &&
+      apache2-foreground
+      "
+ 
 
 volumes:
   neo4j_data:
+  moodle_db_data:
+  moodle_html:
+  moodle_data:

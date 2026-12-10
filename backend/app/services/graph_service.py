@@ -56,7 +56,7 @@ class GraphService:
         # Enforce multi-course uniqueness constraints
         self.run_query("CREATE CONSTRAINT IF NOT EXISTS FOR (c:Course) REQUIRE c.id IS UNIQUE")
         self.run_query("CREATE CONSTRAINT IF NOT EXISTS FOR (n:Concept) REQUIRE n.uid IS UNIQUE")
-        
+
     @staticmethod
     def _uid(course_id: str, concept_id: str) -> str:
         return f"{course_id}::{concept_id}"
@@ -310,6 +310,75 @@ class GraphService:
             "recall": round(rec * 100, 1),
             "f1": round(f1 * 100, 1),
         }
+        
+    def get_or_create_lti_course(self, context_id: str, code: str, title: str) -> Dict[str, Any]:
+        """Finds or creates a Neo4j Course workspace bound to a Moodle LTI context_id."""
+        existing = self.run_query(
+            "MATCH (c:Course {lti_context_id: $ctx}) RETURN c {.*} AS course",
+            {"ctx": context_id},
+        )
+        if existing:
+            return existing[0]["course"]
+
+        course = self.create_course(
+            code=code or f"MOODLE-{context_id[:6]}",
+            title=title or "Moodle Integrated Course",
+            description="Auto-provisioned via Moodle LTI 1.3 Launch",
+        )
+        self.run_query(
+            "MATCH (c:Course {id: $cid}) SET c.lti_context_id = $ctx",
+            {"cid": course["id"], "ctx": context_id},
+        )
+        course["lti_context_id"] = context_id
+        return course
+
+    def compute_connectivity_metrics(self, course_id: str) -> Dict[str, Any]:
+        """Computes weakly connected components and isolated node counts for multi-PDF scalability analysis."""
+        graph_data = self.get_course_graph(course_id)
+        nodes = [c["concept_id"] for c in graph_data["concepts"]]
+        edges = [(r["source_concept_id"], r["target_concept_id"]) for r in graph_data["relationships"]]
+
+        if not nodes:
+            return {
+                "total_nodes": 0,
+                "connected_components": 0,
+                "largest_component_size": 0,
+                "largest_component_pct": 0.0,
+                "isolated_nodes_count": 0,
+            }
+
+        adj = {n: set() for n in nodes}
+        for u, v in edges:
+            if u in adj and v in adj:
+                adj[u].add(v)
+                adj[v].add(u)
+
+        visited = set()
+        components = []
+        for n in nodes:
+            if n not in visited:
+                comp = []
+                q = deque([n])
+                visited.add(n)
+                while q:
+                    curr = q.popleft()
+                    comp.append(curr)
+                    for nxt in adj[curr]:
+                        if nxt not in visited:
+                            visited.add(nxt)
+                            q.append(nxt)
+                components.append(comp)
+
+        largest = max(len(c) for c in components)
+        isolated = sum(1 for n in nodes if len(adj[n]) == 0)
+
+        return {
+            "total_nodes": len(nodes),
+            "connected_components": len(components),
+            "largest_component_size": largest,
+            "largest_component_pct": round((largest / len(nodes)) * 100, 1),
+            "isolated_nodes_count": isolated,
+        }
 
     def compute_ablation_benchmark(self, course_id: str) -> Dict[str, Any]:
         """Computes Precision, Recall, F1, Compression, and Graph Edit Distance vs. Lecturer Gold Standard."""
@@ -329,6 +398,10 @@ class GraphService:
 
         compression_pct = round(((len(raw_nodes) - len(auto_nodes)) / len(raw_nodes) * 100), 1) if raw_nodes else 0.0
 
+        raw_ged = len(raw_nodes ^ gold_nodes) + len(raw_edges ^ gold_edges)
+        norm_ged = len(auto_nodes ^ gold_nodes) + len(auto_edges ^ gold_edges)
+        effort_saved_pct = round(((raw_ged - norm_ged) / raw_ged * 100), 1) if raw_ged > 0 else 100.0
+
         return {
             "course_id": course_id,
             "course_code": course.get("code"),
@@ -343,19 +416,27 @@ class GraphService:
                 "auto_edges": len(auto_edges),
                 "gold_edges": len(gold_edges),
                 "node_compression_pct": compression_pct,
+                "curation_effort_saved_pct": effort_saved_pct,
             },
             "stage1_raw_vs_gold": {
                 "concepts": self._prf1(raw_nodes, gold_nodes),
                 "edges": self._prf1(raw_edges, gold_edges),
-                "graph_edit_distance": len(raw_nodes ^ gold_nodes) + len(raw_edges ^ gold_edges),
+                "graph_edit_distance": raw_ged,
             },
             "stage2_normalized_vs_gold": {
                 "concepts": self._prf1(auto_nodes, gold_nodes),
                 "edges": self._prf1(auto_edges, gold_edges),
-                "graph_edit_distance": len(auto_nodes ^ gold_nodes) + len(auto_edges ^ gold_edges),
+                "graph_edit_distance": norm_ged,
+            },
+            "stage3_lecturer_gold_standard": {
+                "concepts": {"precision": 100.0, "recall": 100.0, "f1": 100.0},
+                "edges": {"precision": 100.0, "recall": 100.0, "f1": 100.0},
+                "graph_edit_distance": 0,
+                "manual_edits_applied": course.get("manual_edits_count", 0),
+                "is_verified": course.get("is_verified", False),
             },
         }
-
+    
     def get_course_graph(self, course_id: str) -> Dict[str, Any]:
         course_rows = self.run_query("MATCH (c:Course {id: $course_id}) RETURN c {.*} AS course", {"course_id": course_id})
         if not course_rows:

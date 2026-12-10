@@ -4,6 +4,7 @@ from contextlib import asynccontextmanager
 from typing import Optional
 from pathlib import Path
 import os
+from app.routers.lti import router as lti_router
 from app.schemas.graph import UnmergeRequest
 from app.services.pdf_service import PDFProcessor
 from app.services.llm_service import LLMExtractionService
@@ -30,6 +31,11 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="Educational Knowledge Graph Engine", lifespan=lifespan)
 
+
+
+
+
+
 # Enable CORS for Next.js dev server
 app.add_middleware(
     CORSMiddleware,
@@ -38,6 +44,14 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+app.state.graph_service = graph_service
+app.include_router(lti_router)
+
+
+
+
+
 
 
 @app.get("/api/health")
@@ -375,6 +389,14 @@ async def add_course_edge(course_id: str, payload: EdgeCreateRequest):
         return {"status": "success", "edge": edge, "topology_check": graph_service.verify_dag_acyclicity(course_id)}
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
+
+@app.get("/api/v1/courses/{course_id}/connectivity")
+async def get_course_connectivity(course_id: str):
+       try:
+           return graph_service.compute_connectivity_metrics(course_id)
+       except ValueError as e:
+           raise HTTPException(status_code=404, detail=str(e))
+
 
 
 @app.put("/api/v1/courses/{course_id}/edges")
