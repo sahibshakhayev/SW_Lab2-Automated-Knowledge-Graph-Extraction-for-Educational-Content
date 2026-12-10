@@ -25,7 +25,10 @@ class GraphService:
         neo4j_password = password or os.getenv("NEO4J_PASSWORD", "password")
 
         self.driver = GraphDatabase.driver(neo4j_uri, auth=(neo4j_user, neo4j_password))
-        self._ensure_constraints()
+        try:
+            self._ensure_constraints()
+        except Exception as e:
+            print(f"[Neo4j Init Warning]: Deferred constraint check ({e})")
 
     def close(self):
         self.driver.close()
@@ -310,7 +313,7 @@ class GraphService:
             "recall": round(rec * 100, 1),
             "f1": round(f1 * 100, 1),
         }
-        
+
     def get_or_create_lti_course(self, context_id: str, code: str, title: str) -> Dict[str, Any]:
         """Finds or creates a Neo4j Course workspace bound to a Moodle LTI context_id."""
         existing = self.run_query(
